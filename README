@@ -1,0 +1,69 @@
+CS 4760 - Operating Systems
+Project 6: Virtual Memory Management
+Author: Cynthia Matsakis
+Date:   2026-04-21
+
+-------------------------------------------------------------------------------
+Overview
+-------------------------------------------------------------------------------
+This project implements a virtual memory manager using FIFO page replacement.
+Two executables communicate via System V shared memory and message queues:
+
+  oss  - OS simulator (master process)
+  user - simulated user process (child)
+
+oss manages a 64-frame physical memory (64 KB) for up to 20 simulated
+processes, each with a 16-page logical address space (16 KB, 1 KB pages).
+When a page fault occurs, the oldest loaded frame is evicted (FIFO), with an
+extra 14 ms penalty if the evicted frame is dirty.
+
+-------------------------------------------------------------------------------
+Build
+-------------------------------------------------------------------------------
+  make          # builds oss and user
+  make clean    # removes executables, *.o, oss.log
+
+Requires gcc and GNU make on a Linux system (or WSL on Windows).
+
+-------------------------------------------------------------------------------
+Usage
+-------------------------------------------------------------------------------
+  ./oss [-h] [-n proc] [-s simul] [-t timeLimitForChildren] \
+        [-i intervalMs] [-f logfile]
+
+  -h             Print usage and exit
+  -n proc        Total child processes to launch (default: 20)
+  -s simul       Max simultaneous processes (default: 5, max: 18)
+  -t seconds     Simulated time limit per child process (default: 3)
+  -i ms          Milliseconds between child launches (default: 100)
+  -f logfile     Log file path (default: oss.log)
+
+Example:
+  ./oss -n 20 -s 5 -t 3 -i 100
+
+Output goes to both stdout and the log file. oss terminates after launching
+n processes or after 5 real seconds, then waits for all children to exit.
+
+-------------------------------------------------------------------------------
+Implementation Notes
+-------------------------------------------------------------------------------
+- FIFO replacement: fifo_seq[] stamps each frame on load; fifo_victim()
+  evicts the frame with the lowest stamp.
+- Dirty bit: set to 1 on any write to a frame; cleared to 0 on new page load.
+  Evicting a dirty frame costs an extra 14 ms disk I/O.
+- Page fault handling: request is queued to a device queue with a completion
+  timestamp (current clock + 14 ms). The process stays blocked (no MSG_GRANT
+  sent) until process_device_queue() sees the clock has reached that time.
+- Soft deadlock: if all running processes are blocked on I/O, the clock is
+  advanced to the earliest completion time so the simulation can make progress.
+- Clock: advanced +100 ns on page hit, +14 ms on disk I/O, +10 ms per
+  main-loop iteration when a process is dispatched.
+- Periodic output: frame table, page tables, and blocked process list are
+  printed every 0.5 simulated seconds.
+- IPC cleanup: shared memory and message queue are removed on normal exit and
+  on SIGINT/SIGALRM/SIGTERM via a registered signal handler.
+
+To check for leaked IPC resources after an abnormal exit:
+  ipcs -m && ipcs -q
+  ipcrm -m <shmid>   # if needed
+  ipcrm -q <msqid>   # if needed
